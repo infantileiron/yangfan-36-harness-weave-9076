@@ -1,0 +1,153 @@
+{
+  "title": "织梭纹样·多综织机错综复穿",
+  "subtitle": "按织台和优先级交接需要复穿的样片，签发后提供第一轮可返拆编号。",
+  "team": "织梭工坊 · 5 人负责三台多综小织机的打样复穿",
+  "workflow": "换梭后操作员录入经线张力、开口空隙与织纹重复长度。上一班按单项超线挑样，错综样需要反向找回穿线路径。",
+  "pain_points": [
+    "高张力和窄开口联动，单阈值反复漏报。",
+    "历史返拆标签和新批样片需分开。",
+    "仅能返拆两组，班长需要按风险分配织台。"
+  ],
+  "upstream": "试织样片编号、织台、张力、开口与花纹周期，历史样片附拆解真值。",
+  "downstream": "按织台和优先级交接需要复穿的样片，签发后提供第一轮可返拆编号。",
+  "labels": {
+    "datasets": "试织批",
+    "runs": "错综校验",
+    "results": "返穿优先次序",
+    "handoff": "织台返穿单",
+    "input": "开口测量 CSV",
+    "action": "交叉特征训练"
+  },
+  "algorithm": "显式对角特征交叉与独立温标校准逻辑回归",
+  "method": "对张力、开口和重复长度保留主项，同时加入张力×开口和开口×重复的中心化交叉项。仅训练历史样片拟合缩放与分类，在独立校准批对分类 logit 拟合一元 sigmoid。留出比较交叉模型与主项基线的 Brier 与 ROC AUC。待复穿样按校准概率排序，每台最多签入两个建议工位。",
+  "seed_name": "织梭纹样_rethread-board_2026-11-29.csv",
+  "scenario": [
+    "07:45 交班导入 织梭纹样_rethread-board_2026-11-29.csv 与历史拆解标签。",
+    "08:00 批内核对训练、校准与留出来源。",
+    "08:10 按 70% 概率线开始计算。",
+    "08:12 对照仅主效应模型的留出表现。",
+    "08:20 复核高张力窄开口与低风险对照样。",
+    "08:30 签发返穿，织台按每台两席安排。"
+  ],
+  "columns": [
+    {
+      "key": "sample_id",
+      "label": "记录编号",
+      "type": "text",
+      "choices": null,
+      "optional": false
+    },
+    {
+      "key": "split",
+      "label": "用途",
+      "type": "text",
+      "choices": [
+        "训练",
+        "校准",
+        "留出",
+        "待处理"
+      ],
+      "optional": false
+    },
+    {
+      "key": "loom",
+      "label": "织台",
+      "type": "text",
+      "choices": [
+        "ZS-1",
+        "ZS-2",
+        "ZS-3"
+      ],
+      "optional": false
+    },
+    {
+      "key": "tension",
+      "label": "经线张力相对值",
+      "type": "number",
+      "min": 0,
+      "max": 12,
+      "optional": false
+    },
+    {
+      "key": "opening",
+      "label": "开口间隙 mm",
+      "type": "number",
+      "min": 1,
+      "max": 25,
+      "optional": false
+    },
+    {
+      "key": "repeat",
+      "label": "纹样周期 cm",
+      "type": "number",
+      "min": 1,
+      "max": 30,
+      "optional": false
+    },
+    {
+      "key": "fault",
+      "label": "历史错综标签",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "optional": true
+    }
+  ],
+  "parameter": {
+    "key": "risk",
+    "label": "复穿概率线",
+    "default": 0.7,
+    "min": 0.5,
+    "max": 0.99,
+    "step": 0.01,
+    "description": "达到阈值且处于织台首两位时列入当班复穿。"
+  },
+  "result_columns": [
+    {
+      "key": "sample_id",
+      "label": "记录编号"
+    },
+    {
+      "key": "loom",
+      "label": "织台"
+    },
+    {
+      "key": "risk",
+      "label": "校准风险"
+    },
+    {
+      "key": "decision",
+      "label": "复穿动作"
+    }
+  ],
+  "chart": {
+    "key": "risk",
+    "label": "校准风险"
+  },
+  "verification": {
+    "path": "/api/domain/rethread-board/{run_id}",
+    "assertions": [
+      {
+        "sample_id": "ZS-P01",
+        "key": "decision",
+        "value": "当班复穿"
+      },
+      {
+        "sample_id": "ZS-P02",
+        "key": "decision",
+        "value": "保留织样"
+      },
+      {
+        "sample_id": "ZS-P03",
+        "key": "loom",
+        "value": "ZS-1"
+      },
+      {
+        "sample_id": "ZS-P01",
+        "key": "risk",
+        "min": 0.76,
+        "max": 1
+      }
+    ]
+  }
+}
