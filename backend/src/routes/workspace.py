@@ -3,8 +3,8 @@ from fastapi import APIRouter, Depends
 from src.business.profile import PROFILE
 from src.controllers import workspace
 from src.routes.dependencies import analyst, current_account, reviewer
-from src.schemas.requests import Import, ReviewRequest, RunRequest
-from src.services import audit, datasets, exports, reviews, runs
+from src.schemas.requests import Import, LabelsRequest, RecalibrateRequest, ReviewRequest, RunRequest
+from src.services import audit, datasets, exports, labels, reviews, runs
 
 router = APIRouter(dependencies=[Depends(current_account)])
 
@@ -28,6 +28,16 @@ router.add_api_route("/datasets/{dataset_id}", workspace.dataset_details, method
 router.add_api_route("/datasets/{dataset_id}/csv", workspace.dataset_csv, methods=["GET"])
 
 
+@router.get("/datasets/{dataset_id}/labels")
+def list_labels(dataset_id: str):
+    return labels.list_labels(dataset_id)
+
+
+@router.post("/datasets/{dataset_id}/labels", status_code=201)
+def import_labels(dataset_id: str, body: LabelsRequest, account=Depends(analyst)):
+    return labels.ingest(dataset_id, body, account.email)
+
+
 @router.get("/runs")
 def list_runs():
     return runs.list_runs()
@@ -41,6 +51,11 @@ def queue_run(body: RunRequest, account=Depends(analyst)):
 router.add_api_route("/runs/{run_id}", workspace.run_details, methods=["GET"])
 router.add_api_route("/runs/{run_id}/csv", exports.download, methods=["GET"])
 router.add_api_route("/runs/{run_id}/handoff.csv", exports.signed_download, methods=["GET"])
+
+
+@router.post("/runs/{run_id}/recalibrate", status_code=202)
+def recalibrate_run(run_id: str, body: RecalibrateRequest, account=Depends(analyst)):
+    return runs.submit_recalibration(run_id, body, account.email)
 
 
 @router.post("/runs/{run_id}/review", status_code=201)

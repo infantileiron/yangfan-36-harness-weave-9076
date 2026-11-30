@@ -30,3 +30,7 @@ target/
 *.o
 *.obj
 .DS_Store
+
+# 测试临时库与产物
+.pytest.db
+.pytest-artifacts/

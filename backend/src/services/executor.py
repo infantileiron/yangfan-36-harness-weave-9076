@@ -5,13 +5,15 @@ from datetime import timedelta
 
 from sqlalchemy import and_, or_, select, update
 
-from src.business.algorithm import analyze
+from src.business.algorithm import analyze, analyze_prepared, recalibrate_labels
 from src.business.profile import PROFILE
 from src.config.settings import ARTIFACTS, Session
 from src.constants.workflow import Stage
 from src.models.base import new_id, utcnow
 from src.models.dataset import Dataset
 from src.models.run import Run
+from src.models.sample_label import SampleLabel
+from src.services import calibration_state, runs
 from src.services.audit import record
 from src.services.exports import result_keys
 from src.utils.csv_data import render_csv
@@ -43,7 +45,7 @@ def claim():
         run.started_at = utcnow()
         run.attempts += 1
         dataset = db.get(Dataset, run.dataset_id)
-        return run.id, run.lease, run.parameter, dataset.rows
+        return run.id, run.lease, run.parameter, dataset.rows, run.kind, dict(run.result or {})
 
 
 def verify_result(result):
@@ -61,13 +63,49 @@ def verify_result(result):
     return result
 
 
+def live_payload(db, payload):
+    """Resolve labels and signed samples at execution time.
+
+    Teardown labels and signatures can arrive after the recalculation was
+    queued; reading them here keeps the board consistent with what is stored.
+    """
+    source = db.get(Run, payload["source_run_id"])
+    if source is None or source.result is None:
+        raise ValueError("基础计算单已不存在或没有结果。")
+    known = {row["sample_id"] for row in source.result["rows"]}
+    returned = [
+        {"sample_id": label.sample_id, "fault": int(label.fault)}
+        for label in db.scalars(select(SampleLabel).where(SampleLabel.dataset_id == source.dataset_id))
+        if label.sample_id in known
+    ]
+    if not returned:
+        raise ValueError("没有可用于重校准的回传拆解标签。")
+    signed = runs.effective_approved(db, source)
+    frozen = [
+        {"sample_id": row["sample_id"], "loom": row["loom"],
+         "risk": row["risk"], "decision": row["decision"]}
+        for row in source.result["rows"] if row["sample_id"] in signed
+    ]
+    return {"labels": returned, "frozen": frozen}
+
+
+def compute(db, kind, rows, parameter, payload):
+    if kind == "recalibration":
+        payload = live_payload(db, payload or {})
+        prepared = analyze_prepared(rows, parameter)
+        return recalibrate_labels(prepared, parameter, payload["labels"], payload["frozen"])
+    return analyze(rows, parameter)
+
+
 def execute(job):
-    run_id, lease, parameter, rows = job
+    run_id, lease, parameter, rows, kind, payload = job
     artifact = None
     result = None
     error = None
     try:
-        result = verify_result(analyze(rows, parameter))
+        with Session() as db:
+            result = verify_result(compute(db, kind, rows, parameter, payload))
+
         artifact = f"{run_id}-{lease}.csv"
         path = ARTIFACTS / artifact
         temporary = path.with_suffix(".tmp")
@@ -78,6 +116,8 @@ def execute(job):
     except Exception:
         log.exception("Run %s failed", run_id)
         error = "计算或导出失败。请检查输入并重新提交。"
+    # A recalculation that fails or is superseded never publishes its board, so
+    # the loom keeps its previous calibration and the old handoff stays valid.
     if error:
         result = None
     stage = Stage.FAILED.value if error else Stage.SUCCEEDED.value
@@ -87,5 +127,8 @@ def execute(job):
         ))
         if change.rowcount:
             record(db, "worker", f"run_{stage}", run_id)
+            if not error and kind == "recalibration":
+                for loom, version in sorted(calibration_state.versions(kind, result).items()):
+                    record(db, "worker", f"calibration_{version}", f"{run_id}:{loom}")
     if artifact and (error or not change.rowcount):
         (ARTIFACTS / artifact).unlink(missing_ok=True)

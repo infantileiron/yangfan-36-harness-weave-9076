@@ -15,6 +15,8 @@ class Run(Base):
     parameter: Mapped[float]
     actor: Mapped[str] = mapped_column(String(160))
     status: Mapped[str] = mapped_column(String(20), default=Stage.QUEUED.value, index=True)
+    kind: Mapped[str] = mapped_column(String(20), default="analysis", server_default="analysis")
+    source_run_id: Mapped[str | None] = mapped_column(ForeignKey("runs.id"), nullable=True, index=True)
     result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     artifact: Mapped[str | None] = mapped_column(String(100))
     error: Mapped[str | None] = mapped_column(Text)
